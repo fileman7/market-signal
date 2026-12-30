@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>증시 신호등</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#f8fafc; }
+  #app { position:fixed; inset:0; width:100%; height:100%; border:0; display:block; }
+  #splash { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; padding:24px;
+            box-sizing:border-box; background:#100141; color:#fff; z-index:2; transition:opacity .35s; text-align:center; line-height:1.6; word-break:keep-all;
+            font-family:Pretendard,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Noto Sans KR',sans-serif; }
+  #splash img { width:112px; height:112px; border-radius:26px; box-shadow:0 18px 40px -12px rgba(0,0,0,.6); }
+  #splash.hide { opacity:0; pointer-events:none; }
+  #splash section { display:none; max-width:320px; flex-direction:column; align-items:center; gap:14px; }
+  #splash p { margin:0; font-size:15px; }
+  #splash p.dim { opacity:.75; }
+  #splash button { width:100%; min-height:48px; padding:0 22px; border:0; border-radius:12px; background:#fff; color:#100141; font-family:inherit; font-size:16px; font-weight:600; cursor:pointer; }
+  #splash button.sub { background:transparent; color:#fff; box-shadow:inset 0 0 0 1px rgba(255,255,255,.5); }
+  #splash.wait .s-wait, #splash.offline .s-offline, #splash.slow .s-slow { display:flex; }
+</style>
+</head>
+<body>
+<iframe id="app" title="증시 바닥 신호등" allow="clipboard-write"></iframe>
+<div id="splash" class="wait">
+  <img src="icons/icon-192.png" alt="" onerror="this.style.visibility='hidden'">
+  <section class="s-wait"><p class="dim">신호등을 켜는 중…</p></section>
+  <section class="s-offline"><p>인터넷에 연결되어 있지 않습니다.<br>연결을 확인한 뒤 다시 시도해 주세요.</p><button data-do="retry">다시 시도</button></section>
+  <section class="s-slow">
+    <p>앱이 열리지 않습니다.<br>구글 로그인을 확인해 주세요.</p>
+    <p class="dim">앱을 만든 구글 계정으로만 열립니다. 로그인한 뒤 이 화면으로 돌아오면 자동으로 다시 엽니다.</p>
+    <button data-do="google">구글 계정 확인하기</button>
+    <button data-do="retry" class="sub">다시 시도</button>
+    <p class="dim">계속 안 열리면 크롬 설정에서 ‘서드 파티 쿠키’가 차단인지 확인해 주세요.</p>
+  </section>
+</div>
+
+<script>
+  // ▼▼ Apps Script 배포 주소(/exec로 끝나는 주소) ▼▼
+  var APP_URL = 'https://script.google.com/macros/s/AKfycbyg1UDFJ0wh_G2RJMlyACJIGh4KEC2_ZMtJtBO30vQbIQzUIa8YrzfefU1hXCNWKTyC/exec';
+  // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+
+  var APP_ID = 'market-signal';   // Index.html의 신호 이름과 같아야 한다
+  var FROM_GOOGLE = /^https:\/\/([\w-]+\.)*(google|googleusercontent)\.com$/;
+  var WAIT_MS = 15000;
+  var app = document.getElementById('app'), splash = document.getElementById('splash');
+  var timer = null, ready = false, inner = null, tries = 0, waitingGoogle = false;
+  function show(state) { splash.className = state; }
+
+  // 앱 화면이 '열렸다'는 신호를 보내야 시작 화면을 걷는다.
+  function start() {
+    clearTimeout(timer); ready = false; inner = null; waitingGoogle = false;
+    if (!navigator.onLine) return show('offline');
+    show('wait');
+    // 주소를 바꿔 끼워서, 다시 시도해도 '뒤로 가기' 기록이 쌓이지 않게 한다
+    app.contentWindow.location.replace(APP_URL + (tries ? '?r=' + Date.now() : ''));
+    tries++;
+    timer = setTimeout(function () { if (!ready) show('slow'); }, WAIT_MS);
+  }
+
+  /* 뒤로 가기: 첫 탭이 아니거나 시뮬레이터가 열려 있으면, 앱을 끄지 않고 한 단계만 되돌린다 */
+  var pushed = false, skip = false;
+  function depth(deep) {
+    if (deep && !pushed) { history.pushState({ signal: 1 }, ''); pushed = true; }
+    else if (!deep && pushed) { pushed = false; skip = true; history.back(); }
+  }
+  window.addEventListener('popstate', function () {
+    if (skip) { skip = false; return; }
+    pushed = false;
+    if (inner) inner.postMessage({ app: APP_ID, back: true }, '*');
+  });
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || d.app !== APP_ID || !FROM_GOOGLE.test(e.origin)) return;
+    if (d.ready && !ready) {
+      ready = true; inner = e.source; clearTimeout(timer);
+      setTimeout(function () { splash.classList.add('hide'); }, 150);
+    }
+    if (typeof d.deep === 'boolean') depth(d.deep);
+  });
+
+  splash.addEventListener('click', function (e) {
+    var b = e.target.closest('button'), act = b && b.dataset.do;
+    if (act === 'retry') start();
+    if (act === 'google') { waitingGoogle = true; window.open(APP_URL, '_blank', 'noopener'); }
+  });
+  // 구글 화면에 다녀오면 자동으로 다시 연다
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && waitingGoogle && !ready) start(); });
+  window.addEventListener('online', function () { if (splash.classList.contains('offline')) start(); });
+
+  start();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+</script>
+</body>
+</html>
